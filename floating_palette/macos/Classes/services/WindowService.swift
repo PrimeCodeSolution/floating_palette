@@ -142,13 +142,19 @@ final class WindowService {
                 // Send to main app channel
                 self.eventSink?("focus", focused ? "focused" : "unfocused", windowId, [:])
 
-                // Also send directly to the palette's engine via selfChannel
+                // Also send directly to the palette via selfChannel.
+                // Per-engine mode: use the palette's own engine messenger.
+                // Shared-engine mode: there is one isolate, so use the plugin
+                // registrar's messenger (the palette listens on the same channel).
                 if let window = WindowStore.shared.get(windowId) {
-                    let selfChannel = FlutterMethodChannel(
-                        name: "floating_palette/self",
-                        binaryMessenger: window.engine.binaryMessenger
-                    )
-                    selfChannel.invokeMethod(focused ? "onFocusGained" : "onFocusLost", arguments: nil)
+                    let messenger = window.engine?.binaryMessenger ?? self.registrar?.messenger
+                    if let messenger = messenger {
+                        let selfChannel = FlutterMethodChannel(
+                            name: "floating_palette/self",
+                            binaryMessenger: messenger
+                        )
+                        selfChannel.invokeMethod(focused ? "onFocusGained" : "onFocusLost", arguments: nil)
+                    }
                 }
             }
 
@@ -207,7 +213,11 @@ final class WindowService {
             )
 
             // Store window
-            let window = PaletteWindow(id: id, panel: panel, flutterViewController: flutterVC, engine: engine)
+            let window = PaletteWindow(
+                id: id,
+                panel: panel,
+                mode: .perEngine(engine: engine, flutterViewController: flutterVC)
+            )
             window.entryChannel = channels.entry
             window.messengerChannel = channels.messenger
             window.sizeConfig = sizeConfig
@@ -266,7 +276,7 @@ final class WindowService {
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = false
         panel.isOpaque = false
         panel.hasShadow = shadow != "none"
@@ -321,7 +331,18 @@ final class WindowService {
 
         DispatchQueue.main.async { [weak self] in
             window.panel.orderOut(nil)
-            window.engine.shutDownEngine()
+
+            switch window.mode {
+            case .perEngine(let engine, _):
+                // This window owns its engine — tear it down.
+                engine.shutDownEngine()
+            case .sharedEngine:
+                // The engine is shared across all palettes and must NOT be shut
+                // down here. The Dart-side UtilityWindowController.destroy()
+                // removes the FlutterView from the shared engine; native only
+                // drops the panel + WindowStore entry (already removed above).
+                break
+            }
 
             self?.eventSink?("window", "destroyed", id, [:])
             os_log("destroyed id=%{public}@", log: Log.window, type: .info, id)

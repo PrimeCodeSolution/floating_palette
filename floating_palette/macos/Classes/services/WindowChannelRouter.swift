@@ -204,8 +204,18 @@ enum WindowChannelRouter {
                 backgroundCaptureService?.handle("requestPermission", windowId: id, params: [:], result: channelResult)
 
             case "backgroundCapture.start":
-                // Get texture registry from palette's engine
-                let registrar = window.engine.registrar(forPlugin: "FloatingPalettePlugin")
+                // Get texture registry from the palette's own engine. These
+                // per-window channels are only ever set up in per-engine mode,
+                // so window.engine is expected to be non-nil here; guard defensively.
+                guard let engine = window.engine else {
+                    channelResult(FlutterError(
+                        code: "NO_ENGINE",
+                        message: "backgroundCapture.start requires a per-window engine",
+                        details: nil
+                    ))
+                    return
+                }
+                let registrar = engine.registrar(forPlugin: "FloatingPalettePlugin")
                 let textureRegistry = registrar.textures
                 let params = call.arguments as? [String: Any] ?? [:]
                 backgroundCaptureService?.startCapture(

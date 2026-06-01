@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import os.log
 
 /// Stores and tracks all palette windows.
 /// Single source of truth for window handles.
@@ -53,12 +54,49 @@ final class WindowStore {
     }
 }
 
-/// Represents a palette window with its Flutter engine.
+/// How a palette window is backed by Flutter.
+///
+/// - `perEngine`: the legacy engine-per-window model — this window owns its own
+///   `FlutterEngine` + `FlutterViewController` (a separate Dart isolate).
+/// - `sharedEngine`: the single-engine multi-view model — the window is a
+///   `FlutterView` (identified by `viewId`) of the app's shared engine. There is
+///   no per-window engine; the `NSPanel` was created by the engine's windowing
+///   layer and registered here so the stateless services can drive it.
+enum PaletteWindowMode {
+    case perEngine(engine: FlutterEngine, flutterViewController: FlutterViewController)
+    case sharedEngine(viewId: Int)
+}
+
+/// Represents a palette window.
+///
+/// In both modes the window exposes a non-optional `panel` (the `NSPanel`),
+/// which is all the stateless services (`Frame`, `Visibility`, `Focus`,
+/// `Appearance`, `Snap`, `ZOrder`, …) ever touch. Only the Flutter backing
+/// (`engine`/`flutterViewController` vs `viewId`) differs by mode.
 final class PaletteWindow {
     let id: String
     let panel: NSPanel
-    let flutterViewController: FlutterViewController
-    let engine: FlutterEngine
+
+    /// How this window is backed by Flutter (per-engine vs shared-engine).
+    let mode: PaletteWindowMode
+
+    /// The per-window engine, or nil in shared-engine mode.
+    var engine: FlutterEngine? {
+        if case .perEngine(let engine, _) = mode { return engine }
+        return nil
+    }
+
+    /// The per-window view controller, or nil in shared-engine mode.
+    var flutterViewController: FlutterViewController? {
+        if case .perEngine(_, let vc) = mode { return vc }
+        return nil
+    }
+
+    /// The shared-engine FlutterView id, or nil in per-engine mode.
+    var viewId: Int? {
+        if case .sharedEngine(let viewId) = mode { return viewId }
+        return nil
+    }
 
     /// Set once by `WindowService.destroy()` before the window is removed from the store.
     /// Closures that captured this reference can check this flag to bail out early.
@@ -93,11 +131,10 @@ final class PaletteWindow {
     var isVisible: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
 
-    init(id: String, panel: NSPanel, flutterViewController: FlutterViewController, engine: FlutterEngine) {
+    init(id: String, panel: NSPanel, mode: PaletteWindowMode) {
         self.id = id
         self.panel = panel
-        self.flutterViewController = flutterViewController
-        self.engine = engine
+        self.mode = mode
     }
 
     /// Start native window drag using current event.
@@ -106,11 +143,6 @@ final class PaletteWindow {
     func startDrag() -> Bool {
         guard let event = NSApp.currentEvent else {
             return false
-        }
-
-        // Ensure app is active before dragging
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
         }
 
         panel.performDrag(with: event)
@@ -124,13 +156,10 @@ final class PaletteWindow {
         isPendingReveal = false
 
         if shouldFocus {
-            // Remove nonactivatingPanel to allow keyboard focus
-            panel.styleMask.remove(.nonactivatingPanel)
-
-            // Activate the application so panel can become key window
-            NSApp.activate(ignoringOtherApps: true)
-
-            // Make key and ensure focus
+            // Keep .nonactivatingPanel — toggling it at runtime doesn't update the
+            // window server tag (kCGSPreventsActivationTagBit). The panel still
+            // receives keyboard input via canBecomeKey + makeKeyAndOrderFront.
+            os_log("reveal: makeKeyAndOrderFront (no app activate) id=%{public}@", log: Log.focus, type: .info, id)
             panel.makeKeyAndOrderFront(nil)
 
             // Make the Flutter view first responder for keyboard input
