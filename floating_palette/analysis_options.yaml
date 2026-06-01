@@ -2,3 +2,12 @@ include: package:flutter_lints/flutter.yaml
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options
+
+analyzer:
+  exclude:
+    # The single-engine backend implementation imports Flutter's experimental
+    # windowing API (`_window.dart`), which only exists on a custom engine that
+    # ships the `utility` window archetype. Excluding it keeps the package
+    # analyzing cleanly on stable Flutter; the file is loaded only at runtime
+    # when the windowing capability is detected.
+    - lib/src/backend/single_engine_backend_impl.dart

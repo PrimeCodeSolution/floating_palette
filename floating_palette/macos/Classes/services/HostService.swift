@@ -63,6 +63,11 @@ class HostService {
             "multiMonitor": true,
             "contentSizing": true,
             "textSelection": true,
+            // Whether the native side can register an engine-created FlutterView
+            // (NSPanel) as a shared-engine palette via the `window.register`
+            // command. The Dart side additionally checks that the windowing API
+            // is present before actually using single-engine mode.
+            "windowRegister": true,
             "platform": "macos",
             "osVersion": osVersion,
         ]
