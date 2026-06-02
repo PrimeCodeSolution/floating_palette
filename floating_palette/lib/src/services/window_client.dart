@@ -40,6 +40,28 @@ class WindowClient extends ServiceClient {
     return result;
   }
 
+  /// Register a window created by the shared engine (single-engine mode).
+  ///
+  /// In single-engine mode the Dart side creates the palette's `NSPanel` via the
+  /// engine's `utility` window archetype and passes its [viewId] here so native
+  /// can locate the panel and drive it with the stateless services. This is the
+  /// single-engine counterpart of [create].
+  Future<String?> register(
+    String id, {
+    required int viewId,
+    required PaletteAppearance appearance,
+    required PaletteSize size,
+    bool keepAlive = false,
+  }) async {
+    return send<String>('register', windowId: id, params: {
+      'id': id,
+      'viewId': viewId,
+      'cornerRadius': appearance.cornerRadius,
+      ...size.toMap(),
+      'keepAlive': keepAlive,
+    });
+  }
+
   /// Destroy a window.
   Future<void> destroy(String id) async {
     await send<void>('destroy', windowId: id);

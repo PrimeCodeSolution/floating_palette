@@ -65,6 +65,8 @@ final class WindowService {
         switch command {
         case "create":
             create(params: params, result: result)
+        case "register":
+            register(params: params, result: result)
         case "destroy":
             destroy(windowId: windowId, result: result)
         case "exists":
@@ -233,6 +235,91 @@ final class WindowService {
             os_log("created id=%{public}@", log: Log.window, type: .info, id)
             result(id)
         }
+    }
+
+    // MARK: - Register (single-engine / shared-engine mode)
+
+    /// Register a window that was created by the shared engine's windowing layer
+    /// (the `utility` archetype) as a palette.
+    ///
+    /// In single-engine mode the Dart side creates the `NSPanel` via a
+    /// `UtilityWindowController` and passes us its `viewId`. We locate the panel
+    /// by matching the `FlutterViewController.viewIdentifier`, apply the palette
+    /// appearance, and store it as a `.sharedEngine` `PaletteWindow` so the
+    /// stateless services can drive it exactly as in engine-per-window mode.
+    private func register(params: [String: Any], result: @escaping FlutterResult) {
+        guard let id = params["id"] as? String else {
+            result(FlutterError(code: "MISSING_ID", message: "Window ID required", details: nil))
+            return
+        }
+        guard let viewId = params["viewId"] as? Int else {
+            result(FlutterError(code: "MISSING_VIEW_ID", message: "viewId required for register", details: nil))
+            return
+        }
+        if store.exists(id) {
+            result(FlutterError(code: "ALREADY_EXISTS", message: "Window \(id) already exists", details: nil))
+            return
+        }
+
+        let cornerRadius = params["cornerRadius"] as? CGFloat ?? 12
+        let keepAlive = params["keepAlive"] as? Bool ?? false
+        let width = params["width"] as? CGFloat ?? 400
+        let minWidth = params["minWidth"] as? CGFloat ?? 200
+        let minHeight = params["minHeight"] as? CGFloat ?? 100
+        let maxHeight = params["maxHeight"] as? CGFloat ?? 600
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+
+            // Find the engine-created panel by matching its view controller's id.
+            guard let panel = self.findPanel(forViewId: viewId) else {
+                os_log("register failed: no window for viewId=%d id=%{public}@", log: Log.window, type: .error, viewId, id)
+                result(FlutterError(code: "VIEW_NOT_FOUND", message: "No window hosts viewId \(viewId)", details: nil))
+                return
+            }
+
+            // Apply palette appearance to the engine-created panel.
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            if let contentView = panel.contentView {
+                contentView.wantsLayer = true
+                contentView.layer?.cornerRadius = cornerRadius
+                contentView.layer?.masksToBounds = true
+            }
+
+            let window = PaletteWindow(id: id, panel: panel, mode: .sharedEngine(viewId: viewId))
+            window.sizeConfig = [
+                "width": width, "minWidth": minWidth,
+                "minHeight": minHeight, "maxHeight": maxHeight,
+            ]
+            window.keepAlive = keepAlive
+            self.store.store(id, window: window)
+
+            // Frame observers for snap support — identical to create().
+            self.frameService?.observeWindowFrame(window)
+
+            self.eventSink?("window", "created", id, [:])
+            os_log("registered id=%{public}@ viewId=%d", log: Log.window, type: .info, id, viewId)
+            result(id)
+        }
+    }
+
+    /// Locate the NSPanel whose Flutter view controller renders the given viewId.
+    ///
+    /// The engine's windowing layer creates each window as an `NSWindow`/`NSPanel`
+    /// whose `contentViewController` is a `FlutterViewController`; that controller
+    /// exposes a `viewIdentifier` assigned by the engine. We scan the app's
+    /// windows for a match.
+    private func findPanel(forViewId viewId: Int) -> NSPanel? {
+        for window in NSApp.windows {
+            guard let panel = window as? NSPanel,
+                  let vc = panel.contentViewController as? FlutterViewController else { continue }
+            if vc.viewIdentifier == viewId {
+                return panel
+            }
+        }
+        return nil
     }
 
     /// Recursively ensure view and all sublayers are transparent.

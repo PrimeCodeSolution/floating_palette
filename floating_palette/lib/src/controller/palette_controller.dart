@@ -4,11 +4,14 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/painting.dart' show Alignment, Axis;
 import 'package:flutter/scheduler.dart' show Priority, SchedulerBinding;
+import 'package:flutter/widgets.dart' show BoxConstraints;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
+import '../backend/single_engine_backend.dart';
 import '../config/config.dart';
 import '../core/capability_guard.dart';
 import '../core/palette_host.dart';
+import '../runner/palette_runner.dart' show PaletteRegistry;
 import '../events/palette_event.dart';
 import '../input/input.dart';
 import '../positioning/positioning.dart';
@@ -205,17 +208,56 @@ class PaletteController<TArgs> implements PaletteIdentifiable {
   Future<void> warmUp() async {
     if (_isWarm) return;
     try {
-      await _window.create(
-        id,
-        appearance: _config.appearance,
-        size: _config.size,
-        keepAlive: _config.behavior.keepAlive,
-      );
+      if (SingleEngineBackend.isAvailable) {
+        await _warmUpSingleEngine();
+      } else {
+        await _window.create(
+          id,
+          appearance: _config.appearance,
+          size: _config.size,
+          keepAlive: _config.behavior.keepAlive,
+        );
+      }
     } catch (e) {
       // Window may already exist after hot restart - that's fine
       debugPrint('[PaletteController] warmUp($id): $e (window may already exist)');
     }
     _isWarm = true;
+  }
+
+  /// Single-engine creation: build the palette as a FlutterView of the shared
+  /// engine (utility archetype), then register its viewId with native so the
+  /// stateless services can drive the resulting NSPanel.
+  Future<void> _warmUpSingleEngine() async {
+    final backend = SingleEngineBackend.instance!;
+    final builder = PaletteRegistry.getBuilder(id);
+    if (builder == null) {
+      throw StateError(
+        'No widget builder registered for palette "$id". '
+        'Single-engine mode renders the palette in-process and needs its builder.',
+      );
+    }
+
+    final size = _config.size;
+    final viewId = await backend.createPaletteView(
+      id: id,
+      builder: builder,
+      preferredSize: Size(size.width, size.minHeight),
+      preferredConstraints: BoxConstraints(
+        minWidth: size.minWidth,
+        minHeight: size.minHeight,
+        maxHeight: size.maxHeight,
+      ),
+      title: id,
+    );
+
+    await _window.register(
+      id,
+      viewId: viewId,
+      appearance: _config.appearance,
+      size: size,
+      keepAlive: _config.behavior.keepAlive,
+    );
   }
 
   /// Schedule warmup during idle time. If [autoShowOnReady], shows after warmup.
@@ -248,6 +290,11 @@ class PaletteController<TArgs> implements PaletteIdentifiable {
   Future<void> coolDown() async {
     if (!_isWarm) return;
     await _window.destroy(id);
+    // In single-engine mode also remove the FlutterView from the shared engine.
+    // (The shared engine itself is never shut down.)
+    if (SingleEngineBackend.isAvailable) {
+      await SingleEngineBackend.instance!.destroyPaletteView(id);
+    }
     _isWarm = false;
   }
 
