@@ -13,6 +13,7 @@
 // ignore_for_file: implementation_imports
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter/src/foundation/_features.dart' show isWindowingEnabled;
 import 'package:flutter/src/widgets/_window.dart';
 
 import 'single_engine_backend.dart';
