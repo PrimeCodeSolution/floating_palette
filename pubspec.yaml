@@ -9,3 +9,6 @@ workspace:
   - floating_palette_generator
   - floating_palette
   - floating_palette/example
+
+dev_dependencies:
+  vm_service: ^15.0.2

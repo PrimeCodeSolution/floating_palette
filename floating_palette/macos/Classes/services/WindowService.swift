@@ -65,6 +65,9 @@ final class WindowService {
         switch command {
         case "create":
             create(params: params, result: result)
+        case "resetShared", "discardShared", "createShared":
+            result(FlutterError(code: "FLUTTER_WINDOW_REQUIRED",
+                message: "Create a Flutter WindowController and use PaletteSurface for native effects", details: nil))
         case "register":
             register(params: params, result: result)
         case "destroy":
@@ -81,172 +84,14 @@ final class WindowService {
     // MARK: - Create
 
     private func create(params: [String: Any], result: @escaping FlutterResult) {
-        guard let id = params["id"] as? String else {
-            os_log("create failed: missing id", log: Log.window, type: .error)
-            result(FlutterError(code: "MISSING_ID", message: "Window ID required", details: nil))
-            return
-        }
-
-        if store.exists(id) {
-            os_log("create failed: already exists id=%{public}@", log: Log.window, type: .error, id)
-            result(FlutterError(code: "ALREADY_EXISTS", message: "Window \(id) already exists", details: nil))
-            return
-        }
-
-        os_log("create id=%{public}@", log: Log.window, type: .info, id)
-
-        let cornerRadius = params["cornerRadius"] as? CGFloat ?? 12
-        let shadowName = params["shadow"] as? String ?? "standard"
-        let transparent = params["transparent"] as? Bool ?? true
-        let backgroundColor = params["backgroundColor"] as? Int
-        let resizable = params["resizable"] as? Bool ?? false
-        let allowSnap = params["allowSnap"] as? Bool ?? false
-        let debugBorder = params["debugBorder"] as? Bool ?? false
-        let keepAlive = params["keepAlive"] as? Bool ?? false
-
-        // Size config - stored for runtime queries from palette
-        let width = params["width"] as? CGFloat ?? 400
-        let minWidth = params["minWidth"] as? CGFloat ?? 200
-        let minHeight = params["minHeight"] as? CGFloat ?? 100
-        let maxHeight = params["maxHeight"] as? CGFloat ?? 600
-
-        let sizeConfig: [String: Any] = [
-            "width": width,
-            "minWidth": minWidth,
-            "minHeight": minHeight,
-            "maxHeight": maxHeight,
-            "resizable": resizable,
-        ]
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-
-            // Create Flutter engine (don't run yet - need view setup first)
-            let engine = FlutterEngine(name: id, project: nil, allowHeadlessExecution: true)
-
-            // Create panel with initial size
-            let panel = self.createPanel(
-                cornerRadius: cornerRadius,
-                shadow: shadowName,
-                transparent: transparent,
-                backgroundColor: backgroundColor,
-                resizable: resizable,
-                allowSnap: allowSnap
-            )
-
-            // Wire up focus events (sent to both main app AND palette engine)
-            panel.paletteId = id
-            panel.minResizeWidth = minWidth
-            panel.minResizeHeight = minHeight
-
-            panel.onFocusChanged = { [weak self] windowId, focused in
-                guard let self = self else { return }
-                // Send to main app channel
-                self.eventSink?("focus", focused ? "focused" : "unfocused", windowId, [:])
-
-                // Also send directly to the palette via selfChannel.
-                // Per-engine mode: use the palette's own engine messenger.
-                // Shared-engine mode: there is one isolate, so use the plugin
-                // registrar's messenger (the palette listens on the same channel).
-                if let window = WindowStore.shared.get(windowId) {
-                    let messenger = window.engine?.binaryMessenger ?? self.registrar?.messenger
-                    if let messenger = messenger {
-                        let selfChannel = FlutterMethodChannel(
-                            name: "floating_palette/self",
-                            binaryMessenger: messenger
-                        )
-                        selfChannel.invokeMethod(focused ? "onFocusGained" : "onFocusLost", arguments: nil)
-                    }
-                }
-            }
-
-            // Create Flutter view controller and set initial frame BEFORE engine runs
-            let flutterVC = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
-            let initialSize = NSRect(x: 0, y: 0, width: 300, height: 200)
-            flutterVC.view.frame = initialSize
-
-            // Enable autoresizing so Flutter view resizes with window
-            flutterVC.view.autoresizingMask = [.width, .height]
-
-            // Make Flutter view transparent for rounded corners
-            if transparent {
-                flutterVC.view.wantsLayer = true
-                flutterVC.view.layer?.isOpaque = false
-                flutterVC.view.layer?.backgroundColor = CGColor.clear
-
-                // Also make all sublayers transparent (Flutter's metal layer)
-                flutterVC.view.subviews.forEach { subview in
-                    subview.wantsLayer = true
-                    subview.layer?.isOpaque = false
-                    subview.layer?.backgroundColor = CGColor.clear
-                }
-            }
-
-            // Assign to panel
-            panel.contentViewController = flutterVC
-
-            // Debug: show red border around panel bounds
-            if debugBorder, let contentView = panel.contentView {
-                contentView.wantsLayer = true
-                contentView.layer?.borderWidth = 2
-                contentView.layer?.borderColor = NSColor.red.cgColor
-            }
-
-            // NOW run the engine - Flutter will see the correct initial view size
-            let entryPointSuccess = engine.run(withEntrypoint: self.paletteEntryPoint)
-            guard entryPointSuccess else {
-                result(FlutterError(code: "ENGINE_FAILED", message: "Failed to start Flutter engine", details: nil))
-                return
-            }
-
-            // Re-apply transparency to Metal layer AFTER engine starts
-            if transparent {
-                self.ensureViewTransparency(flutterVC.view)
-            }
-
-            // Set up method channels via router
-            let channels = WindowChannelRouter.setupChannels(
-                id: id,
-                engine: engine,
-                eventSink: self.eventSink,
-                backgroundCaptureService: self.backgroundCaptureService,
-                snapService: self.snapService,
-                dragCoordinator: self.dragCoordinator
-            )
-
-            // Store window
-            let window = PaletteWindow(
-                id: id,
-                panel: panel,
-                mode: .perEngine(engine: engine, flutterViewController: flutterVC)
-            )
-            window.entryChannel = channels.entry
-            window.messengerChannel = channels.messenger
-            window.sizeConfig = sizeConfig
-            window.keepAlive = keepAlive
-            self.store.store(id, window: window)
-
-            // Set up frame observers for snap support
-            self.frameService?.observeWindowFrame(window)
-
-            // Send created event
-            self.eventSink?("window", "created", id, [:])
-
-            os_log("created id=%{public}@", log: Log.window, type: .info, id)
-            result(id)
-        }
+        result(FlutterError(code: "FLUTTER_WINDOW_REQUIRED",
+            message: "Use Flutter window controllers; this plugin no longer creates windows", details: nil))
     }
 
     // MARK: - Register (single-engine / shared-engine mode)
 
-    /// Register a window that was created by the shared engine's windowing layer
-    /// (the `utility` archetype) as a palette.
-    ///
-    /// In single-engine mode the Dart side creates the `NSPanel` via a
-    /// `UtilityWindowController` and passes us its `viewId`. We locate the panel
-    /// by matching the `FlutterViewController.viewIdentifier`, apply the palette
-    /// appearance, and store it as a `.sharedEngine` `PaletteWindow` so the
-    /// stateless services can drive it exactly as in engine-per-window mode.
+    /// Registers a plugin-created shared-engine panel with the native services.
+    /// Dart mounts the view first, then supplies its ID and palette appearance.
     private func register(params: [String: Any], result: @escaping FlutterResult) {
         guard let id = params["id"] as? String else {
             result(FlutterError(code: "MISSING_ID", message: "Window ID required", details: nil))
@@ -315,7 +160,8 @@ final class WindowService {
         for window in NSApp.windows {
             guard let panel = window as? NSPanel,
                   let vc = panel.contentViewController as? FlutterViewController else { continue }
-            if vc.viewIdentifier == viewId {
+            if vc.attached(),
+               vc.viewIdentifier == viewId {
                 return panel
             }
         }
@@ -424,11 +270,10 @@ final class WindowService {
                 // This window owns its engine — tear it down.
                 engine.shutDownEngine()
             case .sharedEngine:
-                // The engine is shared across all palettes and must NOT be shut
-                // down here. The Dart-side UtilityWindowController.destroy()
-                // removes the FlutterView from the shared engine; native only
-                // drops the panel + WindowStore entry (already removed above).
-                break
+                // Dart unmounts the View before this command. Releasing the
+                // public view controller deregisters its view from the engine.
+                window.panel.contentViewController = nil
+                window.panel.close()
             }
 
             self?.eventSink?("window", "destroyed", id, [:])

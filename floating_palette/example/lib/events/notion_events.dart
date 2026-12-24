@@ -1,4 +1,4 @@
-import 'package:floating_palette/floating_palette.dart';
+import 'package:floating_palette/floating_palette_legacy.dart';
 import 'package:floating_palette_annotations/floating_palette_annotations.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════

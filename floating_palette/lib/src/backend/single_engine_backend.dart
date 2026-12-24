@@ -2,22 +2,14 @@ import 'package:flutter/widgets.dart';
 
 /// Abstract seam for the single-engine multi-view backend.
 ///
-/// This file is **stable-Flutter safe**: it does NOT import the experimental
-/// windowing API (`_window.dart`, `UtilityWindowController`, …). Those symbols
-/// only exist on a custom engine that ships the `utility` window archetype.
-///
-/// To keep the published package compiling on stable Flutter, the package never
-/// imports the concrete implementation. Instead the implementation
-/// (`single_engine_backend_impl.dart`, which IS excluded from analysis and only
-/// builds against the forked engine) is installed at runtime by the host
-/// application via [SingleEngineBackend.install]. On stable Flutter nothing
-/// installs it, so [isAvailable] is false and the legacy engine-per-window path
-/// is used.
+/// The host installs SharedPaletteViews before showing palettes. Native palette
+/// views attach to the host engine, and each is mounted once in the shared
+/// widget tree. This interface keeps experimental Flutter types out of callers.
 abstract class SingleEngineBackend {
   static SingleEngineBackend? _instance;
 
   /// The installed backend, or null when running the legacy
-  /// engine-per-window path (e.g. on stable Flutter).
+  /// backend. macOS requires the host to install one before creating palettes.
   static SingleEngineBackend? get instance => _instance;
 
   /// Whether a single-engine backend has been installed and is usable.

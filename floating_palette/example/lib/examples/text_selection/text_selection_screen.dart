@@ -1,5 +1,9 @@
-import 'package:floating_palette/floating_palette.dart';
+import 'dart:async';
+import 'dart:io';
+
+import 'package:floating_palette/floating_palette_legacy.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../events/text_selection_events.dart';
 import '../../palette_setup.dart';
@@ -25,6 +29,9 @@ class _TextSelectionScreenState extends State<TextSelectionScreen> {
   static Rect _lastBounds = Rect.zero;
   static String _lastPositionInfo = '';
   static String _lastBoundsError = '';
+  static String _execPath = '';
+
+  Timer? _permissionPoller;
 
   @override
   void initState() {
@@ -41,21 +48,65 @@ class _TextSelectionScreenState extends State<TextSelectionScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _permissionPoller?.cancel();
+    _permissionPoller = null;
+    super.dispose();
+  }
+
   Future<void> _checkPermission() async {
     final granted = await _monitor!.checkPermission();
     if (mounted) {
+      setState(() {
+        _hasPermission = granted;
+        if (_execPath.isEmpty) _execPath = Platform.resolvedExecutable;
+      });
+      if (!granted) {
+        _startPolling();
+      } else {
+        _stopPolling();
+      }
+    }
+  }
+
+  void _startPolling() {
+    if (_permissionPoller != null) return;
+    _permissionPoller = Timer.periodic(const Duration(seconds: 2), (_) {
+      _pollPermission();
+    });
+  }
+
+  void _stopPolling() {
+    _permissionPoller?.cancel();
+    _permissionPoller = null;
+  }
+
+  Future<void> _pollPermission() async {
+    final granted = await _monitor!.checkPermission();
+    if (mounted && granted != _hasPermission) {
       setState(() => _hasPermission = granted);
+      if (granted) _stopPolling();
     }
   }
 
   Future<void> _requestPermission() async {
     await _monitor!.requestPermission();
-    // Re-check after user returns from System Settings
-    await Future.delayed(const Duration(seconds: 1));
-    _checkPermission();
+    _startPolling();
   }
 
   void _attachCallbacks() {
+    Palettes.textSelection.on(ReplaceTextEvent.id, (data) async {
+      final event = ReplaceTextEvent.fromMap(data);
+      debugPrint('[TextSelection] replace: "${event.text}"');
+      try {
+        await _monitor!.replaceSelection(event.text);
+        Palettes.textSelection.hide();
+      } catch (e) {
+        debugPrint('[TextSelection] replaceSelection failed: $e');
+      }
+    });
+
     _monitor!.onSelectionChanged((selection) {
       if (!mounted) return;
       debugPrint('[TextSelection] selection: "${selection.text.substring(0, selection.text.length.clamp(0, 40))}" '
@@ -111,12 +162,6 @@ class _TextSelectionScreenState extends State<TextSelectionScreen> {
     await _monitor!.stopMonitoring();
     Palettes.textSelection.hide();
     if (mounted) setState(() => _isMonitoring = false);
-  }
-
-  @override
-  void dispose() {
-    // Don't dispose the static monitor — it stays alive across navigation.
-    super.dispose();
   }
 
   @override
@@ -249,6 +294,67 @@ class _TextSelectionScreenState extends State<TextSelectionScreen> {
               if (!_hasPermission) ...[
                 const SizedBox(height: 32),
                 _PermissionButton(onPressed: _requestPermission),
+                if (_execPath.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 40),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: FPColors.surfaceElevated,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: FPColors.surfaceSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Add this app in System Settings → Accessibility:',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: FPColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _execPath,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: FPColors.textPrimary,
+                                  fontFamily: 'monospace',
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              icon: const Icon(Icons.copy, size: 16),
+                              color: FPColors.textSecondary,
+                              tooltip: 'Copy path',
+                              onPressed: () => Clipboard.setData(
+                                ClipboardData(text: _execPath),
+                              ),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Waiting for permission...',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: FPColors.textSecondary.withValues(alpha: 0.6),
+                            fontStyle: FontStyle.italic,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
               if (_hasPermission) ...[
                 const SizedBox(height: 32),
@@ -258,6 +364,15 @@ class _TextSelectionScreenState extends State<TextSelectionScreen> {
                   onStop: _stopMonitoring,
                 ),
               ],
+              const SizedBox(height: 16),
+              TextButton.icon(
+                onPressed: _checkPermission,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Refresh'),
+                style: TextButton.styleFrom(
+                  foregroundColor: FPColors.textSecondary,
+                ),
+              ),
             ],
           ),
         ),

@@ -48,8 +48,9 @@ class _VisiblePalette {
   final String id;
   final InputBehavior behavior;
   final PaletteGroup? group;
+  final FocusRestoreMode onHideFocus;
 
-  _VisiblePalette(this.id, this.behavior, {this.group});
+  _VisiblePalette(this.id, this.behavior, {this.group, this.onHideFocus = FocusRestoreMode.mainWindow});
 }
 
 /// Orchestrates keyboard input routing between host app and palettes.
@@ -138,14 +139,14 @@ class InputManager {
   /// visible palettes in that group will be hidden first.
   ///
   /// Returns `false` if registration was blocked by the show guard.
-  Future<bool> registerPalette(String id, InputBehavior behavior) async {
+  Future<bool> registerPalette(String id, InputBehavior behavior, {FocusRestoreMode onHideFocus = FocusRestoreMode.mainWindow}) async {
     // Check show guard - prevent re-show during dismiss cycle
     if (_showGuard.isBlocked(id)) {
       debugPrint('[InputManager] registerPalette($id): BLOCKED by show guard');
       return false;
     }
 
-    debugPrint('[InputManager] registerPalette($id): focus=${behavior.focus}, group=${behavior.group}, keys=${behavior.keys?.map((k) => '0x${k.keyId.toRadixString(16)}').toList()}');
+    debugPrint('[InputManager] registerPalette($id): focus=${behavior.focus}, group=${behavior.group}, onHideFocus=${onHideFocus.name}, keys=${behavior.keys?.map((k) => '0x${k.keyId.toRadixString(16)}').toList()}');
 
     // Handle exclusive groups - hide others in same group first
     final group = behavior.group;
@@ -153,7 +154,7 @@ class InputManager {
       await _enforceExclusiveGroup(group, excludingId: id);
     }
 
-    _visiblePalettes[id] = _VisiblePalette(id, behavior, group: group);
+    _visiblePalettes[id] = _VisiblePalette(id, behavior, group: group, onHideFocus: onHideFocus);
 
     // Set up key capture for this palette
     // ONLY capture keys that are explicitly requested
@@ -209,16 +210,23 @@ class InputManager {
   }
 
   /// Unregister a palette when it becomes hidden.
-  Future<void> unregisterPalette(String id) async {
-    _visiblePalettes.remove(id);
+  ///
+  /// When [restoreFocus] is true (default), focus is restored based on the
+  /// palette's [FocusRestoreMode] config. Set to false when re-registering
+  /// (e.g. [updateBehavior]) to avoid unwanted focus changes.
+  Future<void> unregisterPalette(String id, {bool restoreFocus = true}) async {
+    final palette = _visiblePalettes.remove(id);
 
     await _inputClient.releaseKeyboard(id);
     await _inputClient.releasePointer(id);
 
-    // If this was the focused palette, return focus to host
-    if (_focusedEntity case PaletteFocused(paletteId: final focusedId)) {
-      if (focusedId == id) {
-        await setFocus(const HostFocused());
+    // If this was the focused palette, restore focus based on the palette's onHideFocus config
+    if (restoreFocus) {
+      if (_focusedEntity case PaletteFocused(paletteId: final focusedId)) {
+        if (focusedId == id) {
+          final mode = palette?.onHideFocus ?? FocusRestoreMode.mainWindow;
+          await setFocus(const HostFocused(), focusRestoreMode: mode);
+        }
       }
     }
   }
@@ -325,11 +333,15 @@ class InputManager {
 
   /// Update the input behavior for a visible palette.
   Future<void> updateBehavior(String id, InputBehavior behavior) async {
-    if (!_visiblePalettes.containsKey(id)) return;
+    final existing = _visiblePalettes[id];
+    if (existing == null) return;
 
-    // Re-register with new behavior
-    await unregisterPalette(id);
-    await registerPalette(id, behavior);
+    // Preserve onHideFocus from the existing registration
+    final onHideFocus = existing.onHideFocus;
+
+    // Skip focus restore during re-registration — palette stays visible
+    await unregisterPalette(id, restoreFocus: false);
+    await registerPalette(id, behavior, onHideFocus: onHideFocus);
   }
 
   // ════════════════════════════════════════════════════════════════════════════

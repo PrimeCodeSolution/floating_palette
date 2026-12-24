@@ -79,7 +79,7 @@ class InputRegistrationHelper {
       group: effectiveGroup,
     );
     final registered =
-        await _inputManager.registerPalette(paletteId, inputBehavior);
+        await _inputManager.registerPalette(paletteId, inputBehavior, onHideFocus: behavior.onHideFocus);
 
     if (!registered) {
       debugPrint('[InputRegistrationHelper] register($paletteId): blocked');

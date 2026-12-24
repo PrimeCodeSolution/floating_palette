@@ -207,26 +207,21 @@ class PaletteController<TArgs> implements PaletteIdentifiable {
   /// Pre-create the window without showing.
   Future<void> warmUp() async {
     if (_isWarm) return;
-    try {
-      if (SingleEngineBackend.isAvailable) {
-        await _warmUpSingleEngine();
-      } else {
-        await _window.create(
-          id,
-          appearance: _config.appearance,
-          size: _config.size,
-          keepAlive: _config.behavior.keepAlive,
-        );
-      }
-    } catch (e) {
-      // Window may already exist after hot restart - that's fine
-      debugPrint('[PaletteController] warmUp($id): $e (window may already exist)');
+    if (SingleEngineBackend.isAvailable) {
+      await _warmUpSingleEngine();
+    } else {
+      await _window.create(
+        id,
+        appearance: _config.appearance,
+        size: _config.size,
+        keepAlive: _config.behavior.keepAlive,
+      );
     }
     _isWarm = true;
   }
 
   /// Single-engine creation: build the palette as a FlutterView of the shared
-  /// engine (utility archetype), then register its viewId with native so the
+  /// engine, then register its viewId with native so the
   /// stateless services can drive the resulting NSPanel.
   Future<void> _warmUpSingleEngine() async {
     final backend = SingleEngineBackend.instance!;
@@ -251,13 +246,18 @@ class PaletteController<TArgs> implements PaletteIdentifiable {
       title: id,
     );
 
-    await _window.register(
-      id,
-      viewId: viewId,
-      appearance: _config.appearance,
-      size: size,
-      keepAlive: _config.behavior.keepAlive,
-    );
+    try {
+      await _window.register(
+        id,
+        viewId: viewId,
+        appearance: _config.appearance,
+        size: size,
+        keepAlive: _config.behavior.keepAlive,
+      );
+    } catch (_) {
+      await backend.destroyPaletteView(id);
+      rethrow;
+    }
   }
 
   /// Schedule warmup during idle time. If [autoShowOnReady], shows after warmup.
@@ -289,12 +289,9 @@ class PaletteController<TArgs> implements PaletteIdentifiable {
   /// Destroy the window to free resources.
   Future<void> coolDown() async {
     if (!_isWarm) return;
+    if (_isVisible) await hide(animate: false);
+    await SingleEngineBackend.instance?.destroyPaletteView(id);
     await _window.destroy(id);
-    // In single-engine mode also remove the FlutterView from the shared engine.
-    // (The shared engine itself is never shut down.)
-    if (SingleEngineBackend.isAvailable) {
-      await SingleEngineBackend.instance!.destroyPaletteView(id);
-    }
     _isWarm = false;
   }
 

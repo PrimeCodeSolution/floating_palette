@@ -11,6 +11,8 @@ import FlutterMacOS
 /// Events go back via method channel.
 public class FloatingPalettePlugin: NSObject, FlutterPlugin {
     private var channel: FlutterMethodChannel?
+    private var effectsService: FlutterWindowEffectsService?
+    private weak var registrar: FlutterPluginRegistrar?
 
     // Services
     private var windowService: WindowService?
@@ -38,7 +40,8 @@ public class FloatingPalettePlugin: NSObject, FlutterPlugin {
 
         let instance = FloatingPalettePlugin()
         instance.channel = channel
-        instance.initializeServices(registrar: registrar)
+        instance.registrar = registrar
+        instance.effectsService = FlutterWindowEffectsService(messenger: registrar.messenger)
 
         registrar.addMethodCallDelegate(instance, channel: channel)
     }
@@ -133,6 +136,14 @@ public class FloatingPalettePlugin: NSObject, FlutterPlugin {
             return
         }
 
+        // Legacy services are inactive unless an explicit legacy command arrives.
+        if windowService == nil {
+            guard let registrar = registrar else {
+                result(FlutterError(code: "NO_REGISTRAR", message: "Plugin detached", details: nil))
+                return
+            }
+            initializeServices(registrar: registrar)
+        }
         let windowId = args["windowId"] as? String
         let params = args["params"] as? [String: Any] ?? [:]
 

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadType</key>
+			<string>com.apple.TCC.configuration-profile-policy</string>
+			<key>PayloadIdentifier</key>
+			<string>com.floatingpalette.dev.tcc.fb9d0652</string>
+			<key>PayloadUUID</key>
+			<string>fb9d0652-0663-4d4c-8bd6-2617a680eeba</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+			<key>Services</key>
+			<dict>
+				<key>Accessibility</key>
+				<array>
+					<dict>
+						<key>Allowed</key>
+						<true/>
+						<key>CodeRequirement</key>
+						<string>identifier "com.floatingpalette.example"</string>
+						<key>Identifier</key>
+						<string>com.floatingpalette.example</string>
+						<key>IdentifierType</key>
+						<string>bundleID</string>
+						<key>StaticCode</key>
+						<false/>
+					</dict>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>Grants Accessibility permission to the floating_palette example app. Install once — works across all debug builds.</string>
+	<key>PayloadDisplayName</key>
+	<string>floating_palette example — Accessibility (Dev)</string>
+	<key>PayloadIdentifier</key>
+	<string>com.floatingpalette.dev.permissions.135fd58b</string>
+	<key>PayloadOrganization</key>
+	<string>PrimeCode Development</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>135fd58b-4feb-409e-8fd1-eed96792bec4</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>

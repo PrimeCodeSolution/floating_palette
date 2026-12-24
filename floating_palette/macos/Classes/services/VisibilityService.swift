@@ -77,27 +77,54 @@ final class VisibilityService {
                 keyablePanel.neverTakesFocus = !focus
             }
 
-            // Set pending reveal - FFI will trigger actual reveal after first resize
-            window.isPendingReveal = true
-
-            // Tell palette Flutter engine to force a size report
-            window.entryChannel?.invokeMethod("forceResize", arguments: nil)
+            // In shared-engine mode there is no per-window entry channel, so the
+            // FFI "forceResize → reveal" round-trip that normally fades the panel
+            // in never fires. The engine already renders the view at its correct
+            // size, so reveal directly instead of waiting on the (absent) callback.
+            let isSharedEngine: Bool
+            if case .sharedEngine = window.mode { isSharedEngine = true } else { isSharedEngine = false }
 
             // Remember key window before showing (for non-focused panels)
             let previousKeyWindow = focus ? nil : NSApp.keyWindow
 
-            // Show panel immediately (but Flutter hasn't rendered correct size yet)
-            if animate {
-                panel.alphaValue = 0
-                panel.orderFront(nil)
-
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = Double(durationMs) / 1000.0
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    panel.animator().alphaValue = 1
+            if isSharedEngine {
+                // Show immediately at full opacity (optionally fading in).
+                window.isPendingReveal = false
+                if animate {
+                    panel.alphaValue = 0
+                    panel.orderFront(nil)
+                    NSAnimationContext.runAnimationGroup { context in
+                        context.duration = Double(durationMs) / 1000.0
+                        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        panel.animator().alphaValue = 1
+                    }
+                } else {
+                    panel.alphaValue = 1
+                    panel.orderFront(nil)
                 }
+                if focus {
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(panel.contentView)
+                }
+                self.eventSink?("visibility", "shown", id, [:])
+                self.snapService?.onWindowShown(id: id)
             } else {
-                panel.orderFront(nil)
+                // Per-engine: defer the reveal until Flutter reports its size via FFI.
+                window.isPendingReveal = true
+                window.entryChannel?.invokeMethod("forceResize", arguments: nil)
+
+                if animate {
+                    panel.alphaValue = 0
+                    panel.orderFront(nil)
+
+                    NSAnimationContext.runAnimationGroup { context in
+                        context.duration = Double(durationMs) / 1000.0
+                        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                        panel.animator().alphaValue = 1
+                    }
+                } else {
+                    panel.orderFront(nil)
+                }
             }
 
             // Restore focus if this panel shouldn't take it
@@ -169,9 +196,6 @@ final class VisibilityService {
 
             // Reset pending reveal state
             window.isPendingReveal = false
-
-            // Re-add nonactivatingPanel for next show cycle
-            panel.styleMask.insert(.nonactivatingPanel)
 
             if animate {
                 NSAnimationContext.runAnimationGroup { context in

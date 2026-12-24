@@ -68,6 +68,13 @@ class TextSelectionMonitor {
   /// Stop monitoring text selection changes.
   Future<void> stopMonitoring() => _client.stopMonitoring();
 
+  /// Replace the current text selection in the focused element with [text].
+  ///
+  /// Uses the macOS Accessibility API (`kAXSelectedTextAttribute`). Works in
+  /// most apps (TextEdit, VS Code, Chrome, etc.). Throws a [PlatformException]
+  /// if no element is focused or the element doesn't support replacement.
+  Future<void> replaceSelection(String text) => _client.replaceSelection(text);
+
   /// Register a callback for text selection changes.
   ///
   /// Fires when text is selected (or the selection changes) in any

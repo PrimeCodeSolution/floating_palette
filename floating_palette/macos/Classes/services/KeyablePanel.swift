@@ -85,12 +85,9 @@ class KeyablePanel: NSPanel {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, !self.neverTakesFocus else { return }
 
-                // Ensure app is active
-                if !NSApp.isActive {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-
-                // Make panel key
+                // Make panel key — avoid NSApp.activate which triggers a space
+                // switch when the user is in a fullscreen app. The panel's
+                // .canJoinAllSpaces + canBecomeKey handles focus without activation.
                 if !self.isKeyWindow {
                     self.makeKeyAndOrderFront(nil)
                 }

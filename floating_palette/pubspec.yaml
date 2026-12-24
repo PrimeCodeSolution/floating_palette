@@ -1,5 +1,5 @@
 name: floating_palette
-description: A Flutter plugin for creating floating palette panels on macOS. Provides native floating windows that automatically size to fit Flutter widget content.
+description: Optional native effects for Flutter-owned desktop windows. Adds blur, corners, shadows and click-through decoration on macOS.
 version: 0.1.1
 repository: https://github.com/PrimeCodeSolution/floating_palette
 homepage: https://github.com/PrimeCodeSolution/floating_palette
@@ -15,7 +15,7 @@ resolution: workspace
 
 environment:
   sdk: ^3.10.0
-  flutter: ">=3.3.0"
+  flutter: ">=3.50.0-1.0.pre-520"
 
 dependencies:
   flutter:

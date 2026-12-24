@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:floating_palette/floating_palette.dart';
+import 'package:floating_palette/floating_palette_legacy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart';

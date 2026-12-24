@@ -1,108 +1,247 @@
-// Single-engine multi-view entry point for the floating_palette example.
-//
-// Proves the package's single-engine path end-to-end: the backend is installed
-// against the forked engine's `utility` archetype, a real palette is created as
-// a FlutterView of the shared engine, registered with native via
-// `window.register`, and then driven by the existing stateless services
-// (FrameService.setFrame, etc.) — all from ONE engine/isolate.
-//
-// Run against the forked engine:
-//   flutter run -d macos \
-//     --local-engine-src-path /Users/kapsi/dev/flutter-engine-fork/flutter/engine/src \
-//     --local-engine=host_debug_unopt_arm64 \
-//     --local-engine-host=host_debug_unopt_arm64 \
-//     -t lib/main_single_engine.dart
-// (with `flutter config --enable-windowing` already set)
-//
-// ignore_for_file: invalid_use_of_internal_member
-// ignore_for_file: implementation_imports
-
+// Flutter windowing is experimental on the pinned main SDK.
+// ignore_for_file: invalid_use_of_internal_member, implementation_imports, deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/src/widgets/_window.dart';
-
+import 'package:flutter/src/widgets/_window_positioner.dart';
 import 'package:floating_palette/floating_palette.dart';
-import 'package:floating_palette/src/backend/single_engine_backend_impl.dart';
-import 'package:floating_palette/src/runner/palette_runner.dart' show PaletteRegistry;
 
-import 'palettes/demo_palette.dart';
-
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // 1. Register palette builders so the single-engine backend can render them
-  //    in-process (engine-per-window uses paletteMain instead).
-  PaletteRegistry.register('demo', (BuildContext _) => const DemoPalette());
-
-  // 2. Boot the shared engine UI. runWidget (not runApp) + a host RegularWindow
-  //    whose tree contains a WindowManager, under which palette utility windows
-  //    mount as sibling views.
+  final host = WindowController(
+    size: const Size(720, 480),
+    title: 'Flutter-owned palettes',
+  );
   runWidget(
-    RegularWindow(
-      controller: RegularWindowController(
-        preferredSize: const Size(720, 520),
-        title: 'floating_palette — single-engine',
-      ),
-      child: MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: WindowManager(child: const _Host()),
-      ),
+    WindowManager(
+      initialWindows: [
+        WindowEntry(
+          controller: host,
+          builder: (_) => MaterialApp(home: _Host(controller: host)),
+        ),
+      ],
     ),
   );
 }
 
 class _Host extends StatefulWidget {
-  const _Host();
-
+  const _Host({required this.controller});
+  final WindowController controller;
   @override
   State<_Host> createState() => _HostState();
 }
 
 class _HostState extends State<_Host> {
-  String _status = 'initializing…';
+  final _semantics = WidgetsBinding.instance.ensureSemantics();
+  final counter = ValueNotifier<int>(0);
+  final effects = ValueNotifier(const WindowEffects(blur: true));
+  final _palettes = <WindowEntry>[];
+  bool blur = true;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _boot());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openPalettes());
   }
 
-  Future<void> _boot() async {
-    // 3. Install the single-engine backend (registers WindowRegistry-backed
-    //    UtilityWindow creation). After this, SingleEngineBackend.isAvailable
-    //    is true, so PaletteController routes through it.
-    final WindowRegistry registry = WindowRegistry.of(context);
-    final bool installed = installSingleEngineBackend(registry);
-    setState(() => _status = installed
-        ? 'backend installed — initializing palettes…'
-        : 'windowing unavailable — single-engine not active');
-    if (!installed) return;
+  void _openPalettes() {
+    final registry = WindowRegistry.of(context);
+    for (final index in [0, 1]) {
+      final name = 'Palette ${index + 1}';
+      if (_palettes.any(
+        (entry) =>
+            (entry.controller as SatelliteWindowController).title == name,
+      )) {
+        continue;
+      }
+      late final WindowEntry entry;
+      final controller = SatelliteWindowController.shrinkWrap(
+        parent: widget.controller,
+        title: name,
+        initialPositioner: WindowPositioner(
+          offset: Offset(index == 0 ? -220 : 220, 0),
+        ),
+        constraints: const BoxConstraints(maxWidth: 500, maxHeight: 650),
+        delegate: _SatelliteDelegate(
+          onDestroyed: () {
+            registry.unregister(entry);
+            if (mounted) setState(() => _palettes.remove(entry));
+          },
+        ),
+      );
+      controller.addListener(() {
+        if (!controller.isDestroyed) {
+          debugPrint(
+            '[FlutterWindows] $name size=${controller.contentSize} view=${controller.rootView.viewId}',
+          );
+        }
+      });
+      entry = WindowEntry(
+        controller: controller,
+        builder: (_) => ValueListenableBuilder<WindowEffects>(
+          valueListenable: effects,
+          builder: (_, value, _) => PaletteSurface(
+            effects: value,
+            child: _PaletteContent(
+              name: name,
+              counter: counter,
+              onClose: controller.destroy,
+            ),
+          ),
+        ),
+      );
+      _palettes.add(entry);
+      registry.register(entry);
+      debugPrint(
+        '[FlutterWindows] opened $name view=${controller.rootView.viewId} parent=${controller.parent.rootView.viewId}',
+      );
+    }
+    setState(() {});
+  }
 
-    // 4. Initialize the host (bridge/capabilities) and show a real palette.
-    //    This flows: warmUp -> _warmUpSingleEngine -> backend.createPaletteView
-    //    -> window.register -> WindowStore -> stateless services drive it.
-    await PaletteHost.initialize();
-    final controller = PaletteHost.instance.palette<void>('demo');
-
-    await controller.show(position: PalettePosition.centerScreen());
-    setState(() => _status = 'demo palette shown via single-engine ✓');
-
-    // 5. Prove a stateless service drives the engine-created NSPanel: move it.
-    await Future<void>.delayed(const Duration(seconds: 2));
-    await controller.move(to: const Offset(120, 120), animate: true);
-    setState(() => _status = 'demo palette moved by FrameService ✓ '
-        '(stateless services hooked up)');
+  void _closePalettes() {
+    for (final entry in List<WindowEntry>.of(_palettes)) {
+      entry.controller.destroy();
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Single-Engine PoC')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(_status, style: const TextStyle(fontSize: 16)),
+  void dispose() {
+    _semantics.dispose();
+    counter.dispose();
+    effects.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Flutter-owned palettes')),
+    body: Center(
+      child: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${_palettes.length} palettes · one engine · shared Dart state',
+            ),
+            const SizedBox(height: 12),
+            _Counter(value: counter, label: 'Host'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton(
+                  onPressed: _openPalettes,
+                  child: const Text('Open palettes'),
+                ),
+                OutlinedButton(
+                  onPressed: _closePalettes,
+                  child: const Text('Close palettes'),
+                ),
+              ],
+            ),
+            SwitchListTile(
+              title: const Text('Native background blur'),
+              value: blur,
+              onChanged: (value) {
+                setState(() => blur = value);
+                effects.value = WindowEffects(blur: value);
+              },
+            ),
+            const Text(
+              'Palettes follow this window and hide with the app.\nGrow either palette or close it independently.',
+              textAlign: TextAlign.center,
+            ),
+          ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
+
+class _SatelliteDelegate with SatelliteWindowControllerDelegate {
+  _SatelliteDelegate({required this.onDestroyed});
+  final VoidCallback onDestroyed;
+  @override
+  void onWindowDestroyed() => onDestroyed();
+}
+
+class _Counter extends StatelessWidget {
+  const _Counter({required this.value, required this.label});
+  final ValueNotifier<int> value;
+  final String label;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: value,
+    builder: (_, count, _) {
+      debugPrint('[FlutterWindows] $label counter=$count');
+      return FilledButton(
+        onPressed: () => value.value++,
+        child: Text('Shared counter: $count'),
+      );
+    },
+  );
+}
+
+class _PaletteContent extends StatefulWidget {
+  const _PaletteContent({
+    required this.name,
+    required this.counter,
+    required this.onClose,
+  });
+  final String name;
+  final ValueNotifier<int> counter;
+  final VoidCallback onClose;
+  @override
+  State<_PaletteContent> createState() => _PaletteContentState();
+}
+
+class _PaletteContentState extends State<_PaletteContent> {
+  bool expanded = false;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(brightness: Brightness.dark),
+    builder: (context, _) => Align(
+      widthFactor: 1,
+      heightFactor: 1,
+      alignment: Alignment.topLeft,
+      child: Material(
+        color: const Color(0x66323a55),
+        child: SizedBox(
+          width: 330,
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.name, style: const TextStyle(fontSize: 22)),
+                const SizedBox(height: 12),
+                _Counter(value: widget.counter, label: widget.name),
+                const SizedBox(height: 12),
+                const TextField(
+                  decoration: InputDecoration(labelText: 'Type here'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() => expanded = !expanded);
+                  },
+                  child: Text(expanded ? 'Less content' : 'More content'),
+                ),
+                if (expanded)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 36),
+                    child: Text('Flutter resizes this window to its content.'),
+                  ),
+                TextButton(
+                  onPressed: widget.onClose,
+                  child: const Text('Close this palette'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

@@ -19,6 +19,8 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    assert(!NSApp.windows.contains { $0 is MainFlutterWindow },
+           "The multi-view runner must not instantiate a legacy nib window")
     let engine = FlutterEngine(name: "floating_palette_shared", project: nil)
     engine.run(withEntrypoint: nil)
     RegisterGeneratedPlugins(registry: engine)

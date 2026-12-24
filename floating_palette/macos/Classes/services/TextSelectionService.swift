@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import ApplicationServices
+import Carbon.HIToolbox
 import os.log
 
 /// Detects text selection in any macOS application using the Accessibility API.
@@ -39,6 +40,8 @@ final class TextSelectionService {
             requestPermission(result: result)
         case "getSelection":
             getSelection(result: result)
+        case "replaceSelection":
+            replaceSelection(params: params, result: result)
         case "startMonitoring":
             startMonitoring(result: result)
         case "stopMonitoring":
@@ -52,12 +55,28 @@ final class TextSelectionService {
 
     private func checkPermission(result: @escaping FlutterResult) {
         let granted = AXIsProcessTrusted()
-        result(["granted": granted])
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let execPath = Bundle.main.executablePath ?? "unknown"
+        os_log("checkPermission: granted=%{public}@ pid=%{public}d path=%{public}@",
+               log: Log.textSelection, type: .info,
+               String(granted), pid, execPath)
+        result(["granted": granted, "execPath": execPath])
     }
 
     private func requestPermission(result: @escaping FlutterResult) {
-        let options = [kAXTrustedCheckOptionPrompt.takeRetainedValue(): true] as CFDictionary
-        AXIsProcessTrustedWithOptions(options)
+        os_log("requestPermission: calling AXIsProcessTrustedWithOptions(prompt=true)",
+               log: Log.textSelection, type: .info)
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
+        let current = AXIsProcessTrustedWithOptions(options)
+        os_log("requestPermission: currently trusted=%{public}@",
+               log: Log.textSelection, type: .info, String(current))
+        // AXIsProcessTrustedWithOptions opens System Settings in the background.
+        // Explicitly activate it so the user sees it.
+        if !current {
+            NSWorkspace.shared.open(
+                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+            )
+        }
         result(nil)
     }
 
@@ -107,6 +126,98 @@ final class TextSelectionService {
         }
 
         result(data)
+    }
+
+    // MARK: - Replace Selection
+
+    /// Replaces the current text selection in the focused element with the given text.
+    ///
+    /// Uses `kAXSelectedTextAttribute` (writable) via the Accessibility API.
+    /// Works in most native apps (TextEdit, Xcode, VS Code, terminal emulators,
+    /// Chromium-based browsers with enhanced AX enabled, etc.).
+    private func replaceSelection(params: [String: Any], result: @escaping FlutterResult) {
+        print("[TextSelectionService] replaceSelection: called")
+        guard let text = params["text"] as? String else {
+            print("[TextSelectionService] replaceSelection: missing text param")
+            result(FlutterError(code: "INVALID_PARAMS", message: "text parameter required", details: nil))
+            return
+        }
+        print("[TextSelectionService] replaceSelection: text len=\(text.count)")
+
+        let systemWide = AXUIElementCreateSystemWide()
+
+        var focusedValue: AFTRef?
+        let focusedErr = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedValue)
+        guard focusedErr == .success, let focused = focusedValue else {
+            print("[TextSelectionService] replaceSelection: no focused element (\(axErrorName(focusedErr)))")
+            os_log("replaceSelection: no focused element (%{public}@)", log: Log.textSelection, type: .error, axErrorName(focusedErr))
+            result(FlutterError(code: "NO_FOCUSED_ELEMENT", message: "No focused UI element found", details: nil))
+            return
+        }
+
+        let element = focused as! AXUIElement
+        // Log info about the focused element
+        var roleValue: AFTRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleValue)
+        let role = roleValue as? String ?? "unknown"
+        var pidValue: pid_t = 0
+        AXUIElementGetPid(element, &pidValue)
+        let app = NSRunningApplication(processIdentifier: pidValue)
+        print("[TextSelectionService] replaceSelection: focused element role=\(role) pid=\(pidValue) app=\(app?.localizedName ?? "unknown")")
+
+        let setErr = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef)
+        if setErr == .success {
+            print("[TextSelectionService] replaceSelection: SUCCESS via AX len=\(text.count)")
+            os_log("replaceSelection: success via AX len=%{public}d", log: Log.textSelection, type: .info, text.count)
+            result(nil)
+        } else {
+            // Fallback: copy to pasteboard and simulate Cmd+V.
+            // The Dart side has already hidden the palette and called hideApp
+            // before invoking replaceSelection, so the target app should be
+            // frontmost. We add a short delay to ensure focus has settled.
+            print("[TextSelectionService] replaceSelection: AX failed (\(axErrorName(setErr))), falling back to Cmd+V")
+            os_log("replaceSelection: AX failed (%{public}@), falling back to Cmd+V for pid=%{public}d app=%{public}@",
+                   log: Log.textSelection, type: .info, axErrorName(setErr), pidValue, app?.localizedName ?? "unknown")
+
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+
+            // Re-activate the target app to ensure it has focus for the paste
+            if let targetApp = NSRunningApplication(processIdentifier: pidValue) {
+                targetApp.activate()
+                os_log("replaceSelection: re-activated target app pid=%{public}d", log: Log.textSelection, type: .info, pidValue)
+            }
+
+            // Delay paste slightly to let the target app fully regain focus
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                // Use combinedSessionState — merges hardware + software state,
+                // more reliable when modifier keys might be physically held.
+                let source = CGEventSource(stateID: .combinedSessionState)
+                source?.localEventsSuppressionInterval = 0.1
+
+                guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+                      let keyUp = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+                    print("[TextSelectionService] replaceSelection: failed to create CGEvent")
+                    os_log("replaceSelection: failed to create CGEvent for Cmd+V", log: Log.textSelection, type: .error)
+                    return
+                }
+
+                keyDown.flags = .maskCommand
+                keyUp.flags = .maskCommand
+
+                // Post at session level — preferred over cghidEventTap for
+                // better integration with the system's event routing.
+                keyDown.post(tap: .cgAnnotatedSessionEventTap)
+                keyUp.post(tap: .cgAnnotatedSessionEventTap)
+
+                print("[TextSelectionService] replaceSelection: SUCCESS via Cmd+V fallback len=\(text.count)")
+                os_log("replaceSelection: success via Cmd+V fallback len=%{public}d", log: Log.textSelection, type: .info, text.count)
+            }
+
+            // Return success immediately — the paste will fire after 50ms
+            result(nil)
+        }
     }
 
     // MARK: - Monitoring

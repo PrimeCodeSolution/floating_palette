@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'package:floating_palette/floating_palette.dart';
+import 'package:floating_palette/floating_palette_legacy.dart';
 import 'package:flutter/material.dart';
 
 /// Shapes that can be rendered with Liquid Glass effect

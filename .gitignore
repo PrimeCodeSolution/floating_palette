@@ -35,3 +35,6 @@ CLAUDE.md
 # Miscellaneous
 .env
 *.log
+
+.antigravitycli/
+graphify-out/

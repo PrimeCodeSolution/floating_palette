@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import os.log
 
 /// Handles window focus and activation.
 final class FocusService {
@@ -42,14 +43,11 @@ final class FocusService {
         DispatchQueue.main.async { [weak self] in
             let panel = window.panel
 
-            // Remove nonactivatingPanel to allow keyboard focus
-            panel.styleMask.remove(.nonactivatingPanel)
-
-            // Make key and bring to front
+            // Keep .nonactivatingPanel — toggling it at runtime doesn't update the
+            // window server tag (kCGSPreventsActivationTagBit). The panel still
+            // receives keyboard input via canBecomeKey + makeKeyAndOrderFront.
+            os_log("focus: makeKeyAndOrderFront (no app activate) id=%{public}@", log: Log.focus, type: .info, id)
             panel.makeKeyAndOrderFront(nil)
-
-            // Activate the app so panel can become key
-            NSApp.activate(ignoringOtherApps: true)
 
             // Make the Flutter content view first responder for keyboard input
             if let contentView = panel.contentView {
@@ -72,9 +70,6 @@ final class FocusService {
 
             // Resign key window status
             panel.resignKey()
-
-            // Restore nonactivatingPanel style for floating behavior
-            panel.styleMask.insert(.nonactivatingPanel)
 
             self?.eventSink?("focus", "unfocused", id, [:])
             result(nil)
@@ -100,17 +95,16 @@ final class FocusService {
             switch policy {
             case "never":
                 // Panel never takes focus
-                panel.styleMask.insert(.nonactivatingPanel)
                 panel.becomesKeyOnlyIfNeeded = true
 
             case "always":
-                // Panel always takes focus when shown
-                panel.styleMask.remove(.nonactivatingPanel)
+                // Panel always takes focus when shown — keep .nonactivatingPanel
+                // (toggling at runtime doesn't update the window server tag).
+                // canBecomeKey + makeKeyAndOrderFront handles focus.
                 panel.becomesKeyOnlyIfNeeded = false
 
             case "onClick":
                 // Panel takes focus only on click
-                panel.styleMask.insert(.nonactivatingPanel)
                 panel.becomesKeyOnlyIfNeeded = true
                 panel.acceptsMouseMovedEvents = true
 

@@ -47,11 +47,6 @@ final class DragCoordinator {
             return
         }
 
-        // Ensure app is active
-        if !NSApp.isActive {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-
         let panel = window.panel
         let mouseLocation = NSEvent.mouseLocation  // Screen coordinates
         let windowOrigin = panel.frame.origin

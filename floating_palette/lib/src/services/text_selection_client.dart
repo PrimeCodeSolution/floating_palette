@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../bridge/service_client.dart';
 import 'text_selection.dart';
 
@@ -12,13 +14,19 @@ class TextSelectionClient extends ServiceClient {
 
   /// Check whether Accessibility permission has been granted.
   Future<bool> checkPermission() async {
+    debugPrint('[TextSelectionClient] checkPermission: sending');
     final result = await sendForMap('checkPermission');
-    return result?['granted'] as bool? ?? false;
+    final granted = result?['granted'] as bool? ?? false;
+    final execPath = result?['execPath'] as String? ?? 'unknown';
+    debugPrint('[TextSelectionClient] checkPermission: granted=$granted execPath=$execPath');
+    return granted;
   }
 
   /// Prompt the user to grant Accessibility permission (opens System Settings).
   Future<void> requestPermission() async {
+    debugPrint('[TextSelectionClient] requestPermission: sending');
     await send<void>('requestPermission');
+    debugPrint('[TextSelectionClient] requestPermission: done');
   }
 
   /// One-shot query of the current text selection.
@@ -39,6 +47,14 @@ class TextSelectionClient extends ServiceClient {
   /// Stop monitoring text selection changes.
   Future<void> stopMonitoring() async {
     await send<void>('stopMonitoring');
+  }
+
+  /// Replace the current text selection in the focused element with [text].
+  ///
+  /// Throws a [PlatformException] if there is no focused element or the
+  /// element does not support text replacement via the Accessibility API.
+  Future<void> replaceSelection(String text) async {
+    await send<void>('replaceSelection', params: {'text': text});
   }
 
   // ════════════════════════════════════════════════════════════════════════

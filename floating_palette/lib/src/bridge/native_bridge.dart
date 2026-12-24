@@ -45,13 +45,16 @@ class NativeBridge {
 
   /// Send a command to native.
   Future<T?> send<T>(NativeCommand command) async {
+    debugPrint('[NativeBridge] send: ${command.service}.${command.command}');
     try {
       final result = await _channel.invokeMethod<T>(
         'command',
         command.toMap(),
       ).timeout(commandTimeout);
+      debugPrint('[NativeBridge] send: ${command.service}.${command.command} → $result');
       return result;
     } on TimeoutException catch (e, stackTrace) {
+      debugPrint('[NativeBridge] send: ${command.service}.${command.command} TIMEOUT');
       Error.throwWithStackTrace(
         NativeBridgeException(
           command: command,
@@ -62,6 +65,7 @@ class NativeBridge {
         stackTrace,
       );
     } on PlatformException catch (e, stackTrace) {
+      debugPrint('[NativeBridge] send: ${command.service}.${command.command} ERROR ${e.code}: ${e.message}');
       Error.throwWithStackTrace(
         NativeBridgeException(
           command: command,
