@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:floating_palette/src/windowing/effects_attachment.dart';
+import 'package:floating_palette/src/windowing/window_behavior.dart';
 import 'package:floating_palette/src/windowing/window_effects.dart';
 
 void main() {
@@ -94,5 +95,20 @@ void main() {
     await attachment.update(const WindowEffects());
     await attachment.dispose();
     expect(calls.map((c) => c.method), ['apply', 'apply', 'detach']);
+  });
+
+  test('behavior flags are forwarded alongside effects', () async {
+    final attachment = EffectsAttachment(viewId: 7, windowHandle: 42);
+    await attachment.update(
+      const WindowEffects(blur: true),
+      WindowBehavior.utility,
+    );
+    final args = calls.single.arguments as Map;
+    expect(args['blur'], isTrue);
+    expect(args['visibleWhenInactive'], isTrue);
+    expect(args['allSpaces'], isTrue);
+    expect(args['borderless'], isTrue);
+    expect(args['detachFromParent'], isTrue);
+    await attachment.dispose();
   });
 }

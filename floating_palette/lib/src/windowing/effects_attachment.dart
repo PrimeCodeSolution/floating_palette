@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'window_behavior.dart';
 import 'window_effects.dart';
 
 /// Internal transport for borrowing a Flutter window. No lifecycle commands.
@@ -16,7 +17,10 @@ class EffectsAttachment {
   bool _disposed = false;
   bool _attached = false;
 
-  Future<void> update(WindowEffects effects) {
+  Future<void> update(
+    WindowEffects effects, [
+    WindowBehavior behavior = const WindowBehavior(),
+  ]) {
     if (_disposed) {
       return Future.error(StateError('Effects attachment disposed'));
     }
@@ -27,6 +31,7 @@ class EffectsAttachment {
         'viewId': viewId,
         'windowHandle': windowHandle,
         ...effects.toMap(),
+        ...behavior.toMap(),
       });
       _attached = true;
     });

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/src/widgets/_window.dart';
 import 'package:flutter/src/widgets/_window_macos.dart';
 import 'effects_attachment.dart';
+import 'window_behavior.dart';
 import 'window_effects.dart';
 
 /// Applies native effects to the enclosing Flutter [Window].
@@ -16,9 +17,11 @@ class PaletteSurface extends StatefulWidget {
   const PaletteSurface({
     super.key,
     this.effects = const WindowEffects(),
+    this.behavior = const WindowBehavior(),
     required this.child,
   });
   final WindowEffects effects;
+  final WindowBehavior behavior;
   final Widget child;
 
   @override
@@ -52,13 +55,16 @@ class _PaletteSurfaceState extends State<PaletteSurface> {
   @override
   void didUpdateWidget(PaletteSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.effects != oldWidget.effects) _apply();
+    if (widget.effects != oldWidget.effects ||
+        widget.behavior != oldWidget.behavior) {
+      _apply();
+    }
   }
 
   void _apply() {
     final attachment = _attachment!;
     unawaited(
-      attachment.update(widget.effects).catchError((
+      attachment.update(widget.effects, widget.behavior).catchError((
         Object error,
         StackTrace stack,
       ) {

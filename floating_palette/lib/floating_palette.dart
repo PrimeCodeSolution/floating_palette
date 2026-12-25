@@ -6,3 +6,5 @@ library;
 
 export 'src/windowing/palette_surface.dart' show PaletteSurface;
 export 'src/windowing/window_effects.dart' show WindowEffects;
+export 'src/windowing/window_behavior.dart' show WindowBehavior;
+export 'src/windowing/palette_windows.dart' show PaletteWindows;
